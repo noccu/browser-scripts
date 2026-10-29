@@ -1,85 +1,229 @@
 // ==UserScript==
-// @name        Youtube thumb links
-// @namespace   yt_fuckery
-// @match       https://www.youtube.com/*
-// @grant       none
-// @version     2.1
-// @author      noccu
-// @description Add thumbnail link to videos. Check the … menu.
+// @name          Youtube thumb links
+// @namespace     yt_fuckery
+// @match         https://www.youtube.com/*
+// @grant         GM.getValue
+// @grant         GM.setValue
+// @grant         GM.registerMenuCommand
+// @version       3.0
+// @author        noccu
+// @description   Add thumbnail links to videos. Check the … menu.
 // ==/UserScript==
 
-const [PREVIEW_BUTTON, PREVIEW_LINK] = createPreviewLink()
-const [CURRENTVID_BUTTON, CURRENTVID_LINK] = createCurrentVideoLink()
-var PREVIEW_ADDED = false
-var CURRENTVID_ADDED = false
+var USE_WEBP = GM.getValue("use_webp", true)
 
-
-function getPreviewThumbUrl(el) {
-    thumbEl = el.querySelector("img.ytCoreImageHost")
-    return thumbEl.src.split("?")[0].replace("hqdefault", "maxresdefault")
+function swapLinkMode() {
+    USE_WEBP = !USE_WEBP
+    GM.setValue("use_webp", USE_WEBP)
+    setupMenu()
 }
 
-// Small thumbnails in a list/feed.
-function createPreviewLink() {
-    const btn = document.createElement("yt-list-item-view-model")
-    btn.className = "ytListItemViewModelHost ytListItemViewModelContainer"
-    const link = document.createElement("a")
-    link.textContent = "Thumbnail"
-    link.className = "ytListItemViewModelTitle"
-    btn.append(link)
-    return [btn, link]
+function setupMenu() {
+    GM.registerMenuCommand(
+        USE_WEBP ? "Use JPG (Current: WebP)" : "Use WebP (Current: JPG)",
+        swapLinkMode,
+        {id: "img_mode"}
+    )
 }
 
-// Full videos.
-function createCurrentVideoLink() {
-    // Adding to "above the fold" UI directly: #flexible-item-buttons
-    const btn = document.createElement("ytd-menu-service-item-renderer")
-    btn.className = "style-scope ytd-menu-popup-renderer"
-    const link = document.createElement("a")
-    link.textContent = "Thumbnail"
-    link.style.color = "inherit"
-    // Need to let it initialize internal structure first, append link on user interaction.
-    return [btn, link]
+async function DomExist(selector) {
+    return new Promise((r, x) => {
+        const check = setInterval(
+            () => {
+                const el = document.querySelector(selector)
+                if (el) {
+                    clearInterval(check)
+                    r(el)
+                }
+            },
+            250
+        )
+        setTimeout(() => clearInterval(check), 5000)
+    })
 }
 
-function addPreviewBtn() {
-    if (PREVIEW_ADDED) return
-    document.querySelector("yt-download-list-item-view-model").before(PREVIEW_BUTTON)
-    PREVIEW_ADDED = true
-}
-
-function addCurrentVidBtn() {
-    if (CURRENTVID_ADDED) return
-    document.querySelector("tp-yt-paper-listbox#items").append(CURRENTVID_BUTTON)
-    // Append link now that menu item is inited.
-    CURRENTVID_BUTTON.querySelector("tp-yt-paper-item").append(CURRENTVID_LINK)
-    CURRENTVID_ADDED = true
-}
-
-// Try to add a thumb link to feed menus.
-function updatePreviewUrl(e) {
-    const videoRoot = e.target.closest("div.yt-lockup-view-model")
-    if (videoRoot) {
-        addPreviewBtn()
-        PREVIEW_LINK.href = getPreviewThumbUrl(videoRoot)
+/** @param {string} url */
+function generateThumbnailUrls(url) {
+    const vidId = getVidIdFromUrl(url)
+    if (!vidId) return
+    const dir = USE_WEBP ? "vi_webp" : "vi"
+    const ext = USE_WEBP ? "webp" : "jpg"
+    return {
+        // Defaults, highest res/quality.
+        "Maxres": `https://i.ytimg.com/${dir}/${vidId}/maxresdefault.${ext}`,
+        // Original aspect ratio, availability varies. Useful for vertical videos in particular.
+        "Original": `https://i.ytimg.com/${dir}/${vidId}/oardefault.${ext}`,
+        // Auto-generated frames. Availability questionable. Might only work for shorts.
+        "Frame 1": `https://i.ytimg.com/${dir}/${vidId}/oar1.${ext}`,
+        "Frame 2": `https://i.ytimg.com/${dir}/${vidId}/oar2.${ext}`,
+        "Frame 3": `https://i.ytimg.com/${dir}/${vidId}/oar3.${ext}`,
     }
 }
 
-// Try to add a thumb link to the current video's menu.
-function updateCurrentVidUrl() {
-    if (location.pathname != "/watch") return
-    // if (!e.target.closest("#above-the-fold")) return
-    addCurrentVidBtn()
-    const params = new URLSearchParams(location.search)
-    const vidId = params.get("v")
-    CURRENTVID_LINK.href = `https://i.ytimg.com/vi/${vidId}/maxresdefault.jpg`
+/** @param {string} url */
+function getVidIdFromUrl(url) {
+    // Shortened links (youtu.be) redirect.
+    const m = url.match(/v=([\d\w\-]+)|shorts\/([\d\w\-]+)(?:\?|$)/i)
+    return m[1] || m[2]
 }
 
+class ThumbLink {
+    /** @type {HTMLElement} */
+    btn
+    anchor
+    #delayAnchor = false
+    static markerClass = "thumb-prev"
+    static current = []
+
+    constructor(btnType, btnClass, anchorClass, delayAnchor = false) {
+        this.btn = document.createElement(btnType)
+        this.btn.className = `${ThumbLink.markerClass} ${btnClass}`
+        this.anchor = document.createElement("a")
+        this.anchor.className = anchorClass
+        // this.anchor.textContent = "Thumbnail "
+        this.#delayAnchor = delayAnchor
+        if (!delayAnchor) {
+            this.addAnchor()
+        }
+    }
+    addAnchor() {
+        this.btn.append(this.anchor)
+    }
+
+    /**
+     * @param {HTMLElement} el
+     * @param {string} mode
+    */
+    addTo(el, mode) {
+        if (mode == "before") {
+            el.before(this.btn)
+        }
+        else if (mode == "append") {
+            el.append(this.btn)
+        }
+        if (this.#delayAnchor) {
+            this.addAnchor()
+        }
+        ThumbLink.current.push(this)
+    }
+
+    setHref(name, href) {
+        this.anchor.textContent = `Thumbnail ${name}`
+        this.anchor.href = href
+    }
+
+    static exists() {
+        return document.querySelector(`.${ThumbLink.markerClass}`)
+    }
+}
+
+// Small thumbnails in a list/feed.
+class PreviewLink extends ThumbLink {
+    constructor() {
+        super(
+            "yt-list-item-view-model",
+            "ytListItemViewModelHost ytListItemViewModelContainer",
+            "ytListItemViewModelTitle",
+            true
+        )
+    }
+}
+
+// Main video.
+class MainLink extends ThumbLink {
+    static btnType = "ytd-menu-service-item-renderer"
+    static btnClassName = "style-scope ytd-menu-popup-renderer"
+
+    addAnchor() {
+        this.btn.querySelector("tp-yt-paper-item").append(this.anchor)
+    }
+
+    constructor() {
+        // Must initialize internal structure first, append link on user interaction.
+        super(
+            "ytd-menu-service-item-renderer",
+            "style-scope ytd-menu-popup-renderer",
+            undefined,
+            true
+        )
+        this.anchor.style.color = "inherit"
+    }
+}
+
+/**
+ * Try to add a thumb link to feed menus.
+ * @param {HTMLDivElement} e
+*/
+async function updatePreviewUrl(e, isShort) {
+    if (isShort) {
+        await DomExist("yt-list-view-model.ytListViewModelHost")
+    }
+    const thumb = e.querySelector(isShort ? "a.shortsLockupViewModelHostEndpoint" : "a.ytLockupViewModelContentImage")
+    const urls = generateThumbnailUrls(thumb.href)
+    if (!urls) return
+    const existingLinks = ThumbLink.current.filter(x => x instanceof PreviewLink)
+    let i = 0
+    for (const [name, href] of Object.entries(urls)) {
+        if (existingLinks.length > 0) {
+            existingLinks[i].setHref(name, href)
+            i++
+        }
+        else {
+            const thumbLink = new PreviewLink()
+            thumbLink.setHref(name, href)
+            if (isShort) {
+                thumbLink.addTo(document.querySelector("yt-list-view-model.ytListViewModelHost"), "append")
+            }
+            else {
+                thumbLink.addTo(document.querySelector("yt-download-list-item-view-model"), "before")
+            }
+        }
+    }
+
+}
+
+// Try to add a thumb link to the current video's menu.
+async function updateMainVidUrl() {
+    if (location.pathname != "/watch") return
+
+    // Because we use capture phase click event. Site recreate the menu each click.
+    await DomExist("tp-yt-iron-dropdown:not([aria-hidden])")
+    const urls = generateThumbnailUrls(location.href)
+    if (!urls) return
+    const existingLinks = ThumbLink.current.filter(x => x instanceof MainLink)
+    let i = 0, thumbLink
+    // These get deleted every time at menu destroy.
+    for (const [name, href] of Object.entries(urls)) {
+        // First time only.
+        if (existingLinks.length == 0) {
+            thumbLink = new MainLink()
+        }
+        else {
+            thumbLink = existingLinks[i]
+            i++
+        }
+        thumbLink.setHref(name, href)
+        thumbLink.addTo(document.querySelector("tp-yt-paper-listbox#items"), "append")
+    }
+    if (existingLinks.length == 0) {
+        const container = document.querySelector("ytd-menu-popup-renderer")
+        container.style.maxHeight = container.style.maxWidth = ""
+    }
+}
+
+/** @param {Event} e */
 function tryAddButtons(e) {
     if (e.target.tagName != "DIV" || !e.target.className.endsWith("Fill")) {
         return
     }
-    updateCurrentVidUrl()
-    updatePreviewUrl(e)
+    const previewRoot = e.target.closest("yt-lockup-view-model, ytm-shorts-lockup-view-model")
+    if (previewRoot) {
+        updatePreviewUrl(previewRoot, previewRoot.tagName.startsWith("YTM-SHORTS"))
+    }
+    else {
+        updateMainVidUrl()
+    }
 }
-document.body.addEventListener("click", tryAddButtons)
+
+setupMenu()
+document.body.addEventListener("click", tryAddButtons, {passive: true, capture: true})
