@@ -6,7 +6,7 @@
 // @grant       GM_registerMenuCommand
 // @grant       GM_setValue
 // @grant       GM_getValue
-// @version     1.1.0
+// @version     1.1.1
 // @author      noccu
 // @description Open Fediverse remote profiles on your local instance. Currently supports Misskey & Mastodon.
 // ==/UserScript==
@@ -34,10 +34,9 @@ function check() {
 }
 
 function setHome() {
-    if (HOME) {
-        var newHome = confirm(`Replace ${HOME} as home instance?`)
+    if (HOME && !confirm(`Replace ${HOME} as home instance?`)) {
+        return
     }
-    if (!newHome) { return }
     GM_setValue("fediHome", location.origin)
     console.log(`Home instance set to: ${location.origin}`)
 }
