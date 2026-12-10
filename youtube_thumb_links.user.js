@@ -5,7 +5,7 @@
 // @grant         GM.getValue
 // @grant         GM.setValue
 // @grant         GM.registerMenuCommand
-// @version       3.0
+// @version       3.1
 // @author        noccu
 // @description   Add thumbnail links to videos. Check the … menu.
 // ==/UserScript==
@@ -49,8 +49,10 @@ function generateThumbnailUrls(url) {
     const dir = USE_WEBP ? "vi_webp" : "vi"
     const ext = USE_WEBP ? "webp" : "jpg"
     return {
-        // Defaults, highest res/quality.
+        // Default, highest res/quality.
         "Maxres": `https://i.ytimg.com/${dir}/${vidId}/maxresdefault.${ext}`,
+        // Old default. Some vids lack the new one.
+        "HQ720": `https://i.ytimg.com/${dir}/${vidId}/hq720.${ext}`,
         // Original aspect ratio, availability varies. Useful for vertical videos in particular.
         "Original": `https://i.ytimg.com/${dir}/${vidId}/oardefault.${ext}`,
         // Auto-generated frames. Availability questionable. Might only work for shorts.
@@ -107,9 +109,13 @@ class ThumbLink {
         ThumbLink.current.push(this)
     }
 
-    setHref(name, href) {
+    setHref(name, href, downloadName) {
         this.anchor.textContent = `Thumbnail ${name}`
         this.anchor.href = href
+        if (downloadName) {
+            downloadName = downloadName.replace(/[<>:\"/\\|?*]/, "_")
+            this.anchor.download = `${downloadName}.${USE_WEBP ? "webp" : "jpg"}`
+        }
     }
 
     static exists() {
@@ -152,25 +158,28 @@ class MainLink extends ThumbLink {
 
 /**
  * Try to add a thumb link to feed menus.
- * @param {HTMLDivElement} e
+ * @param {HTMLDivElement} root_ele
 */
-async function updatePreviewUrl(e, isShort) {
+async function updatePreviewUrl(root_ele, isShort) {
     if (isShort) {
         await DomExist("yt-list-view-model.ytListViewModelHost")
     }
-    const thumb = e.querySelector(isShort ? "a.shortsLockupViewModelHostEndpoint" : "a.ytLockupViewModelContentImage")
+    const thumb = root_ele.querySelector(isShort ? "a.shortsLockupViewModelHostEndpoint" : "a.ytLockupViewModelContentImage")
+    const title = root_ele.querySelector("a.ytLockupMetadataViewModelTitle span.ytAttributedStringHost[title]")
+    const channel = root_ele.querySelector(".ytLockupMetadataViewModelMetadata span.ytAttributedStringHost[role]")
+    const dlName = channel && title ? `${channel.textContent} - ${title.textContent.slice(0, 30)}` : undefined
     const urls = generateThumbnailUrls(thumb.href)
     if (!urls) return
     const existingLinks = ThumbLink.current.filter(x => x instanceof PreviewLink)
     let i = 0
     for (const [name, href] of Object.entries(urls)) {
         if (existingLinks.length > 0) {
-            existingLinks[i].setHref(name, href)
+            existingLinks[i].setHref(name, href, dlName)
             i++
         }
         else {
             const thumbLink = new PreviewLink()
-            thumbLink.setHref(name, href)
+            thumbLink.setHref(name, href, dlName)
             if (isShort) {
                 thumbLink.addTo(document.querySelector("yt-list-view-model.ytListViewModelHost"), "append")
             }
@@ -179,7 +188,6 @@ async function updatePreviewUrl(e, isShort) {
             }
         }
     }
-
 }
 
 // Try to add a thumb link to the current video's menu.
@@ -202,7 +210,10 @@ async function updateMainVidUrl() {
             thumbLink = existingLinks[i]
             i++
         }
-        thumbLink.setHref(name, href)
+        const channel = document.querySelector("ytd-channel-name #text")
+        const title = document.querySelector("#title.ytd-watch-metadata yt-formatted-string")
+        const dlName = channel && title ? `${channel.textContent} - ${title.textContent.slice(0, 30)}` : undefined
+        thumbLink.setHref(name, href, dlName)
         thumbLink.addTo(document.querySelector("tp-yt-paper-listbox#items"), "append")
     }
     if (existingLinks.length == 0) {
